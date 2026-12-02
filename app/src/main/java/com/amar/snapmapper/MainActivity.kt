@@ -3,16 +3,16 @@ package com.amar.snapmapper
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.AppOpsManager
+import android.app.NotificationManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
@@ -28,11 +28,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 
-/**
- * One screen, styled like ColorOS Settings: large title, rounded cards, grouped rows.
- * Setup steps only show while something is missing; detailed controls hide behind Advanced.
- */
 class MainActivity : Activity() {
 
     private lateinit var prefs: Prefs
@@ -68,12 +65,11 @@ class MainActivity : Activity() {
         render()
     }
 
-    /** Settings changed: redraw, keeping the scroll position. */
     private fun changed() {
         render()
     }
 
-    // ---- Screen ----
+    // ---- Pantalla principal ----
 
     private fun render() {
         val y = scroll.scrollY
@@ -82,84 +78,88 @@ class MainActivity : Activity() {
         content.addView(text("SnapMapper", 30f, color(R.color.text), medium = true).apply {
             setPadding(px(8), px(28), px(8), px(2))
         })
-        content.addView(text("Give your Snap Key a new job", 14f, color(R.color.text_secondary)).apply {
+        content.addView(text("Personaliza tu botón Snap Key", 14f, color(R.color.text_secondary)).apply {
             setPadding(px(8), 0, px(8), px(20))
         })
 
         content.addView(statusCard())
 
         permissionsCard()?.let {
-            section("To finish your actions")
+            section("Permisos pendientes")
             content.addView(it)
         }
 
-        // Everyday actions.
+        // Acciones normales
         section("Snap Key")
         content.addView(card(Gesture.entries.map { gestureRow(it, Scope.NORMAL) }))
 
-        // Locked screen.
-        section("When locked")
+        // Pantalla bloqueada
+        section("Con pantalla bloqueada")
         val lockedRows = mutableListOf<View>(
             switchRow(
-                "Different actions when locked",
-                "Used when the screen is off or locked",
+                "Acciones distintas al estar bloqueado",
+                "Se usa cuando la pantalla está apagada o bloqueada",
                 prefs.lockedActionsEnabled,
             ) { prefs.lockedActionsEnabled = it; changed() }
         )
         if (prefs.lockedActionsEnabled) lockedRows += Gesture.entries.map { gestureRow(it, Scope.LOCKED) }
         content.addView(card(lockedRows))
 
-        // Per-app single press.
-        section("In specific apps")
-        val appRows = prefs.appRules.map { appRuleRow(it) } + row("Add an app", "Change the single press while that app is open", plus = true) {
+        // Por aplicación
+        section("En aplicaciones específicas")
+        val appRows = prefs.appRules.map { appRuleRow(it) } + row(
+            "Añadir aplicación",
+            "Cambia la acción de 1 toque mientras esa app esté abierta",
+            plus = true
+        ) {
             addAppRule()
         }
         content.addView(card(appRows))
 
-        // Behaviour.
-        section("Behaviour")
+        // Comportamiento
+        section("Comportamiento")
         content.addView(
             card(
                 listOf(
-                    switchRow("Vibrate on press", "A light tap when an action runs", prefs.vibrate) {
+                    switchRow("Vibrar al pulsar", "Una vibración suave al ejecutar una acción", prefs.vibrate) {
                         prefs.vibrate = it
                     },
-                    switchRow("On-screen confirmation", "A small pill around the camera shows what ran", prefs.showPopup) {
+                    switchRow("Confirmación en pantalla", "Una pequeña píldora junto a la cámara muestra qué se ejecutó", prefs.showPopup) {
                         prefs.showPopup = it; changed()
                     },
-                    switchRow("Pause during calls", "Ignore the Snap Key while you're on a call", prefs.pauseInCalls) {
+                    switchRow("Pausar en llamadas", "Ignora el Snap Key mientras estás en una llamada", prefs.pauseInCalls) {
                         prefs.pauseInCalls = it
                     },
-                    row("Double press speed", speedLabel(prefs.doublePressMs)) { pickSpeed() },
+                    row("Velocidad de toques múltiples", speedLabel(prefs.doublePressMs)) { pickSpeed() },
                 )
             )
         )
 
-        // Advanced.
-        section("Advanced")
+        // Avanzado
+        section("Avanzado")
         val adv = mutableListOf<View>(
-            switchRow("Advanced settings", "Exact timings and press history", prefs.advanced) {
+            switchRow("Ajustes avanzados", "Tiempos exactos e historial de pulsaciones", prefs.advanced) {
                 prefs.advanced = it; render()
             }
         )
         if (prefs.advanced) {
-            adv += row("Double-press window", "${prefs.doublePressMs} ms · how long to wait for a second press") {
+            adv += row("Ventana entre toques", "${prefs.doublePressMs} ms · espera para detectar 2 o 3 toques") {
                 askDoubleMs()
             }
             if (prefs.showPopup) {
                 val off = prefs.islandOffsetDp
-                adv += row("Pill position", "Line the pill up with the camera · ${if (off > 0) "+" else ""}$off dp") {
+                adv += row("Posición de la píldora", "Alinea la píldora con la cámara · ${if (off > 0) "+" else ""}$off dp") {
                     adjustIsland()
                 }
             }
             val last = prefs.history.firstOrNull()
-            adv += row("Press history", last ?: "No presses yet") { showHistory() }
+            adv += row("Historial de pulsaciones", last ?: "Sin pulsaciones aún") { showHistory() }
         }
         content.addView(card(adv))
 
         content.addView(
             text(
-                "No background battery use. SnapMapper only wakes when you press the Snap Key.",
+                "Sin consumo de batería en segundo plano. SnapMapper solo se despierta cuando pulsas el Snap Key.",
                 12f, color(R.color.text_secondary)
             ).apply {
                 gravity = Gravity.CENTER
@@ -169,7 +169,7 @@ class MainActivity : Activity() {
         scroll.post { scroll.scrollTo(0, y) }
     }
 
-    // ---- Status / setup ----
+    // ---- Estado / configuración ----
 
     private fun snapKeyOnTranslate(): Boolean = try {
         Settings.System.getString(contentResolver, "oplus_action_button_switch_state") == "translate"
@@ -183,26 +183,25 @@ class MainActivity : Activity() {
         val last = PressEngine.lastPressAt
         rows += heroRow(
             ready = translate,
-            title = if (translate) "Snap Key is ready" else "One step left",
+            title = if (translate) "Snap Key listo" else "Falta un paso",
             summary = when {
-                !translate -> "Set the Snap Key to \"Translate\" so it reaches SnapMapper."
-                last == 0L -> "Press the Snap Key to try it."
-                else -> "Last press ${DateUtils.getRelativeTimeSpanString(last)}"
+                !translate -> "Pon el Snap Key en \"Traducir\" para que llegue a SnapMapper."
+                last == 0L -> "Pulsa el botón Snap Key para probarlo."
+                else -> "Última pulsación: ${DateUtils.getRelativeTimeSpanString(last)}"
             },
         )
         if (!translate) {
             rows += stepRow(
-                "1", "Set the Snap Key to \"Translate\"",
-                "Settings → Additional settings → Snap Key → Translate",
+                "1", "Configura el Snap Key en \"Traducir\"",
+                "Ajustes → Snap Key → Traducir (o Ajustes adicionales → Snap Key)",
                 onClick = null,
             )
         }
         return card(rows)
     }
 
-    // ---- Capability prompts (only shown when an action you chose needs one) ----
+    // ---- Permisos según las acciones elegidas ----
 
-    /** Every action set anywhere (normal, locked, per-app). */
     private fun allActions(): Set<KeyAction> = buildSet {
         for (g in Gesture.entries) {
             add(prefs.action(g))
@@ -213,6 +212,7 @@ class MainActivity : Activity() {
 
     private fun lockAdmin() = ComponentName(this, LockAdminReceiver::class.java)
     private fun isLockAdmin() = getSystemService(DevicePolicyManager::class.java).isAdminActive(lockAdmin())
+    private fun hasDndAccess() = getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
     private fun hasUsageAccess(): Boolean {
         val ops = getSystemService(AppOpsManager::class.java)
         val mode = ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName)
@@ -224,34 +224,41 @@ class MainActivity : Activity() {
         val rows = mutableListOf<View>()
 
         if (KeyAction.SCREENSHOT in actions && !CaptureService.armed) {
-            rows += stepRow("!", "Set up screenshot", "One-time screen-capture permission. No accessibility needed.") {
+            rows += stepRow("!", "Configurar captura de pantalla", "Permiso único para capturas. Sin usar Accesibilidad.") {
                 ProjectionActivity.request(this, capture = false)
             }
         }
         if (CaptureService.armed) {
-            rows += row("Screenshot is armed", "Turn off to remove the notification") {
+            rows += row("Captura de pantalla lista", "Toca para desactivar y quitar la notificación") {
                 CaptureService.stop(this); render()
             }
         }
+        if ((KeyAction.DND in actions || KeyAction.RING_MODE in actions) && !hasDndAccess()) {
+            rows += stepRow("!", "Permitir \"No molestar\"", "Necesario para activar No molestar o modo Silencio") {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            }
+        }
         if (KeyAction.LOCK_SCREEN in actions && !isLockAdmin()) {
-            rows += stepRow("!", "Allow \"Lock screen\"", "Grant device admin so the key can lock the phone") {
+            rows += stepRow("!", "Permitir \"Bloquear pantalla\"", "Otorga permiso de administrador solo para bloquear el teléfono") {
                 val i = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
                     .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, lockAdmin())
-                    .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                        "SnapMapper uses this only to lock the screen from the Snap Key.")
+                    .putExtra(
+                        DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                        "SnapMapper usa este permiso únicamente para bloquear la pantalla desde el Snap Key."
+                    )
                 startActivity(i)
             }
         }
-        // Also what lets presses open apps and Circle to Search while another app is in front:
-        // Android blocks background activity starts unless the app holds this permission.
         if (!Settings.canDrawOverlays(this)) {
-            rows += stepRow("!", "Allow opening from any screen",
-                "\"Display over other apps\", so the Snap Key can open apps and Circle to Search over other apps, and show the camera pill") {
+            rows += stepRow(
+                "!", "Permitir abrir desde cualquier pantalla",
+                "\"Mostrar sobre otras aplicaciones\": permite abrir apps, Gemini y Circle to Search con 1, 2 o 3 toques y mostrar la píldora"
+            ) {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             }
         }
         if (prefs.appRules.isNotEmpty() && !hasUsageAccess()) {
-            rows += stepRow("!", "Allow per-app actions", "\"Usage access\", so SnapMapper knows which app is open") {
+            rows += stepRow("!", "Permitir acciones por aplicación", "\"Acceso de uso\": permite saber qué aplicación tienes abierta") {
                 startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             }
         }
@@ -304,13 +311,13 @@ class MainActivity : Activity() {
         return row
     }
 
-    // ---- Action rows and pickers ----
+    // ---- Filas de acciones y selectores ----
 
     private fun actionSummary(g: Gesture, scope: Scope): String {
         val a = prefs.action(g, scope)
         return when (a) {
-            KeyAction.LAUNCH_APP -> "Open ${ActionRunner.ctxLabel(this, prefs.appPackage(g, scope)) ?: "an app"}"
-            KeyAction.OPEN_URL -> prefs.url(g, scope)?.let { "Open $it" } ?: a.label
+            KeyAction.LAUNCH_APP -> "Abrir ${ActionRunner.ctxLabel(this, prefs.appPackage(g, scope)) ?: "una aplicación"}"
+            KeyAction.OPEN_URL -> prefs.url(g, scope)?.let { "Abrir $it" } ?: a.label
             else -> a.label
         }
     }
@@ -329,16 +336,25 @@ class MainActivity : Activity() {
             .setSingleChoiceItems(actions.map { it.label }.toTypedArray(), actions.indexOf(prefs.action(g, scope))) { d, i ->
                 d.dismiss()
                 when (val a = actions[i]) {
-                    KeyAction.LAUNCH_APP -> pickApp("Open which app?") { pkg ->
+                    KeyAction.LAUNCH_APP -> pickApp("¿Qué aplicación abrir?") { pkg ->
                         prefs.setAppPackage(g, pkg, scope)
                         prefs.setAction(g, KeyAction.LAUNCH_APP, scope)
                         onDone()
                     }
                     KeyAction.OPEN_URL -> askUrl(g, scope, onDone)
+                    KeyAction.ASSISTANT -> {
+                        prefs.setAction(g, a, scope)
+                        Toast.makeText(
+                            this,
+                            "Tip: pon Gemini como app de asistencia predeterminada en Ajustes de Android",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        onDone()
+                    }
                     else -> { prefs.setAction(g, a, scope); onDone() }
                 }
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancelar", null)
             .show()
     }
 
@@ -352,7 +368,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle(title)
             .setItems(apps.map { it.second }.toTypedArray()) { _, i -> onPicked(apps[i].first) }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancelar", null)
             .show()
     }
 
@@ -363,9 +379,9 @@ class MainActivity : Activity() {
             setText(prefs.url(g, scope) ?: "")
         }
         AlertDialog.Builder(this)
-            .setTitle("Open which link?")
+            .setTitle("¿Qué enlace abrir?")
             .setView(padded(input))
-            .setPositiveButton("Save") { _, _ ->
+            .setPositiveButton("Guardar") { _, _ ->
                 val url = input.text.toString().trim()
                 if (url.isNotEmpty()) {
                     prefs.setUrl(g, url, scope)
@@ -373,54 +389,54 @@ class MainActivity : Activity() {
                 }
                 onDone()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancelar", null)
             .show()
     }
 
-    // ---- Per-app rules ----
+    // ---- Reglas por aplicación ----
 
     private fun appRuleRow(pkg: String): View {
         val label = ActionRunner.ctxLabel(this, pkg) ?: pkg
         val scope = Scope.app(pkg)
-        return row(label, "Single press: ${actionSummary(Gesture.SINGLE, scope)}", highlight = true) {
+        return row(label, "1 toque: ${actionSummary(Gesture.SINGLE, scope)}", highlight = true) {
             AlertDialog.Builder(this)
                 .setTitle(label)
-                .setItems(arrayOf("Change action", "Remove")) { _, i ->
-                    if (i == 0) pickAction(Gesture.SINGLE, scope, "Single press in $label")
+                .setItems(arrayOf("Cambiar acción", "Eliminar")) { _, i ->
+                    if (i == 0) pickAction(Gesture.SINGLE, scope, "1 toque en $label")
                     else { prefs.appRules = prefs.appRules - pkg; changed() }
                 }
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton("Cancelar", null)
                 .show()
         }
     }
 
     private fun addAppRule() {
-        pickApp("Choose an app", exclude = prefs.appRules) { pkg ->
+        pickApp("Elige una aplicación", exclude = prefs.appRules) { pkg ->
             val label = ActionRunner.ctxLabel(this, pkg) ?: pkg
-            pickAction(Gesture.SINGLE, Scope.app(pkg), "Single press in $label") {
+            pickAction(Gesture.SINGLE, Scope.app(pkg), "1 toque en $label") {
                 prefs.appRules = prefs.appRules + pkg
                 changed()
             }
         }
     }
 
-    // ---- Timing ----
+    // ---- Tiempos ----
 
-    private val speeds = listOf(250 to "Fast", 350 to "Normal", 500 to "Relaxed")
+    private val speeds = listOf(250 to "Rápida", 350 to "Normal", 500 to "Relajada")
 
     private fun speedLabel(ms: Int): String =
-        speeds.firstOrNull { it.first == ms }?.second ?: "Custom ($ms ms)"
+        speeds.firstOrNull { it.first == ms }?.second ?: "Personalizada ($ms ms)"
 
     private fun pickSpeed() {
         val current = speeds.indexOfFirst { it.first == prefs.doublePressMs }
         AlertDialog.Builder(this)
-            .setTitle("Double press speed")
+            .setTitle("Velocidad de toques múltiples")
             .setSingleChoiceItems(speeds.map { "${it.second} · ${it.first} ms" }.toTypedArray(), current) { d, i ->
                 prefs.doublePressMs = speeds[i].first
                 d.dismiss()
                 changed()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancelar", null)
             .show()
     }
 
@@ -431,19 +447,20 @@ class MainActivity : Activity() {
             setSelectAllOnFocus(true)
         }
         AlertDialog.Builder(this)
-            .setTitle("Double-press window")
-            .setMessage("How long SnapMapper waits for a second press, in milliseconds (100–1000). " +
-                "Shorter makes single presses faster; longer makes double presses easier.")
+            .setTitle("Ventana entre toques")
+            .setMessage(
+                "Cuánto tiempo espera SnapMapper por otro toque, en milisegundos (100–1000). " +
+                    "Menor tiempo hace más rápido el toque único; mayor tiempo facilita 2 y 3 toques."
+            )
             .setView(padded(input))
-            .setPositiveButton("Save") { _, _ ->
+            .setPositiveButton("Guardar") { _, _ ->
                 input.text.toString().toIntOrNull()?.let { prefs.doublePressMs = it.coerceIn(100, 1000) }
                 changed()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancelar", null)
             .show()
     }
 
-    /** Nudge the pill up/down with a live preview around the camera. */
     private fun adjustIsland() {
         val canShow = Settings.canDrawOverlays(this)
         val value = text("", 16f, color(R.color.text)).apply { gravity = Gravity.CENTER }
@@ -470,16 +487,23 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(px(24), px(16), px(24), px(8))
-            addView(stepButton("Up", -1), LinearLayout.LayoutParams(0, px(44), 1f))
+            addView(stepButton("Subir", -1), LinearLayout.LayoutParams(0, px(44), 1f))
             addView(value, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(stepButton("Down", +1), LinearLayout.LayoutParams(0, px(44), 1f))
+            addView(stepButton("Bajar", +1), LinearLayout.LayoutParams(0, px(44), 1f))
         }
         AlertDialog.Builder(this)
-            .setTitle("Pill position")
-            .setMessage(if (!canShow) "Allow \"Display over other apps\" first to see the pill." else "Tap Up or Down until the pill sits evenly around the camera.")
+            .setTitle("Posición de la píldora")
+            .setMessage(
+                if (!canShow) "Activa primero \"Mostrar sobre otras aplicaciones\" para ver la píldora."
+                else "Toca Subir o Bajar hasta que la píldora quede centrada con la cámara."
+            )
             .setView(rowView)
-            .setPositiveButton("Done") { _, _ -> render() }
-            .setNeutralButton("Reset") { _, _ -> prefs.islandOffsetDp = 0; if (canShow) PressEngine.previewIsland(this); render() }
+            .setPositiveButton("Listo") { _, _ -> render() }
+            .setNeutralButton("Restablecer") { _, _ ->
+                prefs.islandOffsetDp = 0
+                if (canShow) PressEngine.previewIsland(this)
+                render()
+            }
             .show()
         show()
     }
@@ -487,14 +511,14 @@ class MainActivity : Activity() {
     private fun showHistory() {
         val items = prefs.history
         AlertDialog.Builder(this)
-            .setTitle("Press history")
-            .setItems(if (items.isEmpty()) arrayOf("No presses yet") else items.toTypedArray(), null)
-            .setPositiveButton("Close", null)
-            .setNeutralButton("Clear") { _, _ -> prefs.clearHistory(); render() }
+            .setTitle("Historial de pulsaciones")
+            .setItems(if (items.isEmpty()) arrayOf("Sin pulsaciones aún") else items.toTypedArray(), null)
+            .setPositiveButton("Cerrar", null)
+            .setNeutralButton("Limpiar") { _, _ -> prefs.clearHistory(); render() }
             .show()
     }
 
-    // ---- ColorOS-style building blocks ----
+    // ---- Componentes visuales estilo ColorOS ----
 
     private fun section(title: String) {
         content.addView(text(title, 13f, color(R.color.section)).apply {
@@ -502,7 +526,6 @@ class MainActivity : Activity() {
         })
     }
 
-    /** Rounded card holding rows separated by inset dividers. */
     private fun card(rows: List<View>): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
