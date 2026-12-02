@@ -1,5 +1,6 @@
 package com.amar.snapmapper
 
+import android.app.NotificationManager
 import android.app.SearchManager
 import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
@@ -18,40 +19,39 @@ import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
+import android.provider.Settings
 import android.view.KeyEvent
 import android.widget.Toast
 
-/**
- * Actions the Snap Key can run. All of these work in a **normal app** — no accessibility
- * service. Screenshots go through the system screen-capture API (MediaProjection); lock screen
- * uses a device-admin lock; everything else is plain framework calls or an app launch.
- */
 enum class KeyAction(val label: String) {
-    NONE("Do nothing"),
-    FLASHLIGHT("Toggle flashlight"),
-    SCREENSHOT("Take screenshot"),
-    CAMERA("Open camera"),
-    VIDEO("Record video"),
-    LAUNCH_APP("Open an app…"),
-    OPEN_URL("Open a link…"),
-    PLAY_PAUSE("Play / pause media"),
-    NEXT_TRACK("Next track"),
-    PREV_TRACK("Previous track"),
-    RING_VIBRATE("Switch ring / vibrate"),
-    RING_MODE("Cycle ring / vibrate / silent"),
-    ASSISTANT("Voice assistant"),
-    LOCK_SCREEN("Lock screen"),
-    HOME("Go home"),
-    TIMER("Start a timer"),
-    WEB_SEARCH("Web search"),
-    CIRCLE_TO_SEARCH("Circle to Search"),
+    NONE("No hacer nada"),
+    FLASHLIGHT("Encender / apagar linterna"),
+    SCREENSHOT("Tomar captura de pantalla"),
+    CAMERA("Abrir cámara"),
+    VIDEO("Grabar video"),
+    LAUNCH_APP("Abrir una aplicación…"),
+    OPEN_URL("Abrir un enlace…"),
+    ASSISTANT("Hablar con asistente de voz (Gemini)"),
+    GEMINI_APP("Abrir app Gemini"),
+    CIRCLE_TO_SEARCH("Circle to Search (Rodea para buscar)"),
+    RING_VIBRATE("Alternar sonido / vibración"),
+    RING_MODE("Rotar sonido / vibración / silencio"),
+    DND("Activar / desactivar No molestar"),
+    PLAY_PAUSE("Reproducir / pausar multimedia"),
+    NEXT_TRACK("Siguiente canción"),
+    PREV_TRACK("Canción anterior"),
+    MUTE_MEDIA("Silenciar / activar audio multimedia"),
+    VOL_UP("Subir volumen multimedia"),
+    VOL_DOWN("Bajar volumen multimedia"),
+    WIFI_PANEL("Panel rápido de Internet / Wi-Fi"),
+    VOLUME_PANEL("Panel rápido de volumen"),
+    BLUETOOTH_SETTINGS("Ajustes de Bluetooth"),
+    LOCK_SCREEN("Bloquear pantalla"),
+    HOME("Ir a la pantalla de inicio"),
+    TIMER("Iniciar temporizador"),
+    WEB_SEARCH("Búsqueda web"),
 }
 
-/**
- * Runs actions. Long-lived (held by [PressEngine]) so the torch state is tracked by a camera
- * callback. [run] takes the context to launch activities from — an Activity (long press) launches
- * reliably; a background service (single tap) may be refused by the OS, which is reported.
- */
 class ActionRunner(private val appContext: Context) {
 
     private val main = Handler(Looper.getMainLooper())
@@ -74,56 +74,119 @@ class ActionRunner(private val appContext: Context) {
         runCatching { cameraManager.registerTorchCallback(torchCallback, main) }
     }
 
-    /** Runs [action] and returns a short confirmation for the on-screen pill. */
     fun run(action: KeyAction, gesture: Gesture, prefs: Prefs, scope: Scope, launch: Context): String {
         var result = action.label
         try {
             when (action) {
                 KeyAction.NONE -> Unit
                 KeyAction.FLASHLIGHT -> result = toggleTorch()
-                KeyAction.SCREENSHOT -> { CaptureService.takeScreenshot(launch); result = "Screenshot" }
+                KeyAction.SCREENSHOT -> { CaptureService.takeScreenshot(launch); result = "Captura" }
                 KeyAction.CAMERA -> start(launch, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
                 KeyAction.VIDEO -> start(launch, Intent(MediaStore.INTENT_ACTION_VIDEO_CAMERA))
                 KeyAction.LAUNCH_APP -> {
                     val pkg = prefs.appPackage(gesture, scope)
                     launchApp(launch, pkg)
-                    result = "Opening ${ctxLabel(appContext, pkg) ?: "app"}"
+                    result = "Abriendo ${ctxLabel(appContext, pkg) ?: "app"}"
                 }
                 KeyAction.OPEN_URL -> openUrl(launch, prefs.url(gesture, scope))
+                KeyAction.ASSISTANT -> {
+                    start(launch, Intent(Intent.ACTION_VOICE_COMMAND))
+                    result = "Asistente de voz"
+                }
+                KeyAction.GEMINI_APP -> result = openGemini(launch)
+                KeyAction.CIRCLE_TO_SEARCH -> start(launch, Intent(appContext, CircleToSearchActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
+                KeyAction.RING_VIBRATE -> result = toggleRingVibrate()
+                KeyAction.RING_MODE -> result = cycleRingMode()
+                KeyAction.DND -> result = toggleDnd()
                 KeyAction.PLAY_PAUSE -> media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
                 KeyAction.NEXT_TRACK -> media(KeyEvent.KEYCODE_MEDIA_NEXT)
                 KeyAction.PREV_TRACK -> media(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-                KeyAction.RING_VIBRATE -> result = toggleRingVibrate()
-                KeyAction.RING_MODE -> result = cycleRingMode()
-                KeyAction.ASSISTANT -> start(launch, Intent(Intent.ACTION_VOICE_COMMAND))
+                KeyAction.MUTE_MEDIA -> result = toggleMuteMedia()
+                KeyAction.VOL_UP -> {
+                    audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                    result = "Subir volumen"
+                }
+                KeyAction.VOL_DOWN -> {
+                    audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                    result = "Bajar volumen"
+                }
+                KeyAction.WIFI_PANEL -> openWifiPanel(launch)
+                KeyAction.VOLUME_PANEL -> openVolumePanel(launch)
+                KeyAction.BLUETOOTH_SETTINGS -> start(launch, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                 KeyAction.LOCK_SCREEN -> result = lockScreen()
                 KeyAction.HOME -> start(launch, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
                 KeyAction.TIMER -> start(launch, Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_SKIP_UI, false))
                 KeyAction.WEB_SEARCH -> start(launch, Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, ""))
-                KeyAction.CIRCLE_TO_SEARCH -> start(launch, Intent(appContext, CircleToSearchActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
             }
         } catch (e: Exception) {
-            toast("${action.label} failed: ${e.message}")
+            toast("${action.label} falló: ${e.message}")
         }
         return result
     }
 
     private fun toggleTorch(): String {
-        val id = torchCameraId ?: run { toast("No flashlight found"); return "No flashlight" }
+        val id = torchCameraId ?: run { toast("No se encontró linterna"); return "Sin linterna" }
         val on = !torchOn
         cameraManager.setTorchMode(id, on)
         torchOn = on
-        return if (on) "Flashlight on" else "Flashlight off"
+        return if (on) "Linterna encendida" else "Linterna apagada"
+    }
+
+    private fun toggleDnd(): String {
+        val nm = appContext.getSystemService(NotificationManager::class.java)
+        if (!nm.isNotificationPolicyAccessGranted) {
+            toast("Activa primero el permiso de \"No molestar\" en SnapMapper")
+            return "Falta permiso"
+        }
+        val turningOn = nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
+        nm.setInterruptionFilter(
+            if (turningOn) NotificationManager.INTERRUPTION_FILTER_PRIORITY
+            else NotificationManager.INTERRUPTION_FILTER_ALL
+        )
+        return if (turningOn) "No molestar activado" else "No molestar desactivado"
+    }
+
+    private fun toggleMuteMedia(): String {
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
+        return if (audio.isStreamMute(AudioManager.STREAM_MUSIC)) "Audio silenciado" else "Audio activado"
+    }
+
+    private fun openGemini(launch: Context): String {
+        val geminiIntent = appContext.packageManager.getLaunchIntentForPackage("com.google.android.apps.bard")
+        if (geminiIntent != null) {
+            start(launch, geminiIntent)
+            return "Abriendo Gemini"
+        }
+        start(launch, Intent(Intent.ACTION_ASSIST))
+        return "Asistente"
+    }
+
+    private fun openWifiPanel(launch: Context) {
+        val panel = Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            launch.startActivity(panel)
+        } catch (_: Exception) {
+            start(launch, Intent(Settings.ACTION_WIFI_SETTINGS))
+        }
+    }
+
+    private fun openVolumePanel(launch: Context) {
+        val panel = Intent(Settings.Panel.ACTION_VOLUME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            launch.startActivity(panel)
+        } catch (_: Exception) {
+            start(launch, Intent(Settings.ACTION_SOUND_SETTINGS))
+        }
     }
 
     private fun lockScreen(): String {
         val dpm = appContext.getSystemService(DevicePolicyManager::class.java)
         val admin = ComponentName(appContext, LockAdminReceiver::class.java)
         return if (dpm.isAdminActive(admin)) {
-            dpm.lockNow(); "Locked"
+            dpm.lockNow(); "Bloqueado"
         } else {
-            toast("Turn on \"Lock screen\" in SnapMapper first")
-            "Lock needs setup"
+            toast("Activa primero \"Bloquear pantalla\" en SnapMapper")
+            "Falta permiso"
         }
     }
 
@@ -132,21 +195,21 @@ class ActionRunner(private val appContext: Context) {
         try {
             launch.startActivity(intent)
         } catch (e: ActivityNotFoundException) {
-            toast("No app can handle that")
+            toast("Ninguna app puede abrir esta acción")
         } catch (e: SecurityException) {
-            toast("Android blocked opening from the background — try long press")
+            toast("Android bloqueó abrir desde segundo plano — activa 'Mostrar sobre otras apps'")
         }
     }
 
     private fun launchApp(launch: Context, pkg: String?) {
-        if (pkg == null) return toast("Pick an app in SnapMapper first")
+        if (pkg == null) return toast("Elige primero una aplicación en SnapMapper")
         val intent = appContext.packageManager.getLaunchIntentForPackage(pkg)
-            ?: return toast("That app is no longer installed")
+            ?: return toast("Esa aplicación ya no está instalada")
         start(launch, intent)
     }
 
     private fun openUrl(launch: Context, url: String?) {
-        if (url.isNullOrBlank()) return toast("Set a link in SnapMapper first")
+        if (url.isNullOrBlank()) return toast("Configura primero un enlace en SnapMapper")
         start(launch, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 
@@ -169,7 +232,6 @@ class ActionRunner(private val appContext: Context) {
         else AudioManager.RINGER_MODE_VIBRATE
     )
 
-    /** Changes the ringer mode and confirms it by feel (vibrate = long buzz, ring = two short). */
     private fun setRinger(mode: Int): String {
         try {
             audio.ringerMode = mode
@@ -177,9 +239,9 @@ class ActionRunner(private val appContext: Context) {
             audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
         }
         return when (audio.ringerMode) {
-            AudioManager.RINGER_MODE_VIBRATE -> { buzz(longArrayOf(0, 380), intArrayOf(0, 255)); "Vibrate" }
-            AudioManager.RINGER_MODE_NORMAL -> { buzz(longArrayOf(0, 70, 110, 70), intArrayOf(0, 255, 0, 255)); "Ring" }
-            else -> { buzz(longArrayOf(0, 40), intArrayOf(0, 160)); "Silent" }
+            AudioManager.RINGER_MODE_VIBRATE -> { buzz(longArrayOf(0, 380), intArrayOf(0, 255)); "Vibración" }
+            AudioManager.RINGER_MODE_NORMAL -> { buzz(longArrayOf(0, 70, 110, 70), intArrayOf(0, 255, 0, 255)); "Sonido" }
+            else -> { buzz(longArrayOf(0, 40), intArrayOf(0, 160)); "Silencio" }
         }
     }
 
