@@ -1,10 +1,8 @@
 package com.amar.snapmapper
 
 import android.app.KeyguardManager
-import android.app.admin.DevicePolicyManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
-import android.content.ComponentName
 import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -24,14 +22,6 @@ import android.widget.LinearLayout
 import java.text.DateFormat
 import java.util.Date
 
-/**
- * Turns Snap Key presses into single / double / long gestures and runs the chosen action.
- *
- * This is a plain singleton — **no accessibility service**. Presses arrive from ColorOS through
- * [com.coloros.translate.ui.cube.KeyMessengerService] (single tap) and
- * [com.coloros.translate.ui.cube.LongPressActivity] or [com.coloros.translate.ui.cube.LongPressService]
- * (long press, depending on the gesture app version), which all call in here.
- */
 object PressEngine {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -61,33 +51,58 @@ object PressEngine {
         lastPressAt = System.currentTimeMillis()
         handler.post {
             handler.removeCallbacks(tapRunnable)
-            tapPending = false
+            tapCount = 0
             fire(Gesture.LONG, context)
         }
     }
 
-    // ---- single / double timing ----
+    // ---- 1 / 2 / 3 taps timing ----
 
-    private var tapPending = false
+    private var tapCount = 0
     private var tapContext: Context? = null
     private val tapRunnable = Runnable {
-        tapPending = false
-        fire(Gesture.SINGLE, tapContext ?: app!!)
+        val count = tapCount
+        tapCount = 0
+        val ctx = tapContext ?: app!!
+        when (count) {
+            1 -> fire(Gesture.SINGLE, ctx)
+            2 -> fire(Gesture.DOUBLE, ctx)
+        }
     }
 
     private fun handleTap(context: Context) {
         val p = prefs!!
-        when {
-            tapPending -> {
-                handler.removeCallbacks(tapRunnable)
-                tapPending = false
-                fire(Gesture.DOUBLE, context)
-            }
-            !doubleInUse(p) -> fire(Gesture.SINGLE, context)
-            else -> {
-                tapPending = true
+        val hasDouble = doubleInUse(p)
+        val hasTriple = tripleInUse(p)
+
+        if (!hasDouble && !hasTriple) {
+            tapCount = 0
+            fire(Gesture.SINGLE, context)
+            return
+        }
+
+        val delay = p.doublePressMs.toLong()
+        when (tapCount) {
+            0 -> {
+                tapCount = 1
                 tapContext = context
-                handler.postDelayed(tapRunnable, p.doublePressMs.toLong())
+                handler.postDelayed(tapRunnable, delay)
+            }
+            1 -> {
+                handler.removeCallbacks(tapRunnable)
+                if (!hasTriple) {
+                    tapCount = 0
+                    fire(Gesture.DOUBLE, context)
+                } else {
+                    tapCount = 2
+                    tapContext = context
+                    handler.postDelayed(tapRunnable, delay)
+                }
+            }
+            else -> {
+                handler.removeCallbacks(tapRunnable)
+                tapCount = 0
+                fire(Gesture.TRIPLE, context)
             }
         }
     }
@@ -95,6 +110,10 @@ object PressEngine {
     private fun doubleInUse(p: Prefs): Boolean =
         p.action(Gesture.DOUBLE) != KeyAction.NONE ||
             (p.lockedActionsEnabled && p.action(Gesture.DOUBLE, Scope.LOCKED) != KeyAction.NONE)
+
+    private fun tripleInUse(p: Prefs): Boolean =
+        p.action(Gesture.TRIPLE) != KeyAction.NONE ||
+            (p.lockedActionsEnabled && p.action(Gesture.TRIPLE, Scope.LOCKED) != KeyAction.NONE)
 
     // ---- running an action ----
 
@@ -107,7 +126,7 @@ object PressEngine {
         if (p.pauseInCalls &&
             (audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION)
         ) {
-            history(p, g, "Ignored during call")
+            history(p, g, "Ignorado en llamada")
             return
         }
 
@@ -119,7 +138,7 @@ object PressEngine {
         var where = ""
         if (locked && p.lockedActionsEnabled) {
             scope = Scope.LOCKED
-            where = "locked"
+            where = "bloqueado"
         } else if (!locked && g == Gesture.SINGLE && p.appRules.isNotEmpty()) {
             foregroundApp(ctx)?.takeIf { it in p.appRules }?.let {
                 scope = Scope.app(it)
@@ -129,15 +148,16 @@ object PressEngine {
 
         val action = p.action(g, scope)
         if (action == KeyAction.NONE) {
-            history(p, g, "Nothing set", where)
+            history(p, g, "Sin acción", where)
             return
         }
         val ownHaptics = action == KeyAction.RING_VIBRATE || action == KeyAction.RING_MODE
         if (p.vibrate && !ownHaptics) tick(ctx)
 
         val result = r.run(action, g, p, scope, launch)
-        // Circle to Search would capture the pill, so it gets none.
-        if (p.showPopup && screenOn && action != KeyAction.FLASHLIGHT && action != KeyAction.CIRCLE_TO_SEARCH) popup(ctx, result)
+        if (p.showPopup && screenOn && action != KeyAction.FLASHLIGHT && action != KeyAction.CIRCLE_TO_SEARCH) {
+            popup(ctx, result)
+        }
         history(p, g, result, where)
     }
 
@@ -151,7 +171,6 @@ object PressEngine {
         p.addHistory("$time  ${g.label} → $what$suffix")
     }
 
-    /** Current foreground app via Usage access (null if the permission isn't granted). */
     private fun foregroundApp(ctx: Context): String? {
         return try {
             val usm = ctx.getSystemService(UsageStatsManager::class.java)
@@ -169,7 +188,7 @@ object PressEngine {
         }
     }
 
-    // ---- camera pill (optional; needs "Display over other apps") ----
+    // ---- camera pill ----
 
     private var islandRoot: FrameLayout? = null
     private var islandPill: View? = null
@@ -189,7 +208,7 @@ object PressEngine {
 
     fun previewIsland(context: Context) {
         init(context)
-        popup(app!!, "Vibrate")
+        popup(app!!, "Vibración")
     }
 
     private fun popup(ctx: Context, message: String) {
@@ -197,14 +216,14 @@ object PressEngine {
         val wm = ctx.getSystemService(WindowManager::class.java)
         if (!ensureIsland(ctx, wm)) return
         val pill = islandPill ?: return
-        val p = prefs!!
         val (iconRes, tint) = when (message) {
-            "Vibrate" -> R.drawable.ic_island_vibrate to 0xFF8BA4FF.toInt()
-            "Ring" -> R.drawable.ic_island_ring to 0xFF5BD68A.toInt()
-            "Silent" -> R.drawable.ic_island_silent to 0xFFFF6B6B.toInt()
-            "Flashlight on" -> R.drawable.ic_island_flash_on to 0xFFFFC24D.toInt()
-            "Flashlight off" -> R.drawable.ic_island_flash_off to 0xFFB0B0B0.toInt()
-            "Screenshot" -> R.drawable.ic_island_check to 0xFF8BA4FF.toInt()
+            "Vibración" -> R.drawable.ic_island_vibrate to 0xFF8BA4FF.toInt()
+            "Sonido" -> R.drawable.ic_island_ring to 0xFF5BD68A.toInt()
+            "Silencio", "No molestar activado" -> R.drawable.ic_island_silent to 0xFFFF6B6B.toInt()
+            "No molestar desactivado" -> R.drawable.ic_island_ring to 0xFF5BD68A.toInt()
+            "Linterna encendida" -> R.drawable.ic_island_flash_on to 0xFFFFC24D.toInt()
+            "Linterna apagada" -> R.drawable.ic_island_flash_off to 0xFFB0B0B0.toInt()
+            "Captura" -> R.drawable.ic_island_check to 0xFF8BA4FF.toInt()
             else -> R.drawable.ic_island_check to 0xFF5BD68A.toInt()
         }
         islandIcon?.apply {
