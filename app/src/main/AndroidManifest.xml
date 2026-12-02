@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Screenshot via the system screen-capture API (asked for once, with consent). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
@@ -15,6 +16,7 @@
 
     <!-- Lets the "Launch app" action list installed apps. -->
     <queries>
+        <package android:name="com.google.android.apps.bard" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -64,13 +66,11 @@
             </intent-filter>
         </receiver>
 
-        <!-- ColorOS binds this (Snap Key set to "Translate") and sends SINGLE_TAP / LONG_PRESS.
-             Messages are only accepted from com.oplus.gesture; see KeyMessengerService. -->
+        <!-- ColorOS binds this (Snap Key set to "Translate") and sends SINGLE_TAP / LONG_PRESS. -->
         <service
             android:name="com.coloros.translate.ui.cube.KeyMessengerService"
             android:exported="true" />
 
-        <!-- Some gesture app versions (8.6.0 on the Find X9) start this service on a long press... -->
         <service
             android:name="com.coloros.translate.ui.cube.LongPressService"
             android:exported="true"
@@ -80,7 +80,6 @@
             </intent-filter>
         </service>
 
-        <!-- ...and others start this activity. See-through; in front only for an instant. -->
         <activity
             android:name=".CircleToSearchActivity"
             android:exported="false"
@@ -89,7 +88,6 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- ColorOS starts this action on a long press of the Snap Key. -->
         <activity
             android:name="com.coloros.translate.ui.cube.LongPressActivity"
             android:exported="true"
