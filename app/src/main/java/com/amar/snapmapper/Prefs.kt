@@ -4,17 +4,12 @@ import android.content.Context
 import android.content.SharedPreferences
 
 enum class Gesture(val label: String) {
-    SINGLE("Single press"),
-    DOUBLE("Double press"),
-    LONG("Long press"),
+    SINGLE("1 toque"),
+    DOUBLE("2 toques"),
+    TRIPLE("3 toques"),
+    LONG("Toque largo"),
 }
 
-/**
- * Where a set of actions applies. Each scope stores its own actions:
- *  - [NORMAL]: the everyday actions
- *  - [LOCKED]: used when the screen is off or locked (if enabled)
- *  - app(pkg): single-press override while that app is in front
- */
 @JvmInline
 value class Scope(val key: String) {
     companion object {
@@ -24,14 +19,10 @@ value class Scope(val key: String) {
     }
 }
 
-/** All settings live in one small SharedPreferences file. */
 class Prefs(context: Context) {
     private val sp: SharedPreferences =
         context.applicationContext.getSharedPreferences("snapmapper", Context.MODE_PRIVATE)
 
-    // ---- Behaviour ----
-
-    /** Time SnapMapper waits for a second tap before running the single-press action. */
     var doublePressMs: Int
         get() = sp.getInt("double_ms", 350)
         set(v) = sp.edit().putInt("double_ms", v).apply()
@@ -52,7 +43,6 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("popup", true)
         set(v) = sp.edit().putBoolean("popup", v).apply()
 
-    /** Vertical nudge (dp) for the camera pill, to line it up with the camera hole. */
     var islandOffsetDp: Int
         get() = sp.getInt("island_offset_v2", 0)
         set(v) = sp.edit().putInt("island_offset_v2", v).apply()
@@ -61,12 +51,9 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("advanced", false)
         set(v) = sp.edit().putBoolean("advanced", v).apply()
 
-    // ---- Actions per scope ----
-
     fun action(g: Gesture, scope: Scope = Scope.NORMAL): KeyAction {
         val stored = sp.getString("action_${scope.key}${g.name}", null)
         KeyAction.entries.firstOrNull { it.name == stored }?.let { return it }
-        // Locked actions start out the same as the normal ones.
         if (scope == Scope.LOCKED) return action(g)
         return if (scope == Scope.NORMAL && g == Gesture.SINGLE) KeyAction.FLASHLIGHT else KeyAction.NONE
     }
@@ -74,25 +61,21 @@ class Prefs(context: Context) {
     fun setAction(g: Gesture, a: KeyAction, scope: Scope = Scope.NORMAL) =
         sp.edit().putString("action_${scope.key}${g.name}", a.name).apply()
 
-    /** Package to open when the action is LAUNCH_APP. */
     fun appPackage(g: Gesture, scope: Scope = Scope.NORMAL): String? =
         sp.getString("app_${scope.key}${g.name}", null)
 
     fun setAppPackage(g: Gesture, pkg: String?, scope: Scope = Scope.NORMAL) =
         sp.edit().putString("app_${scope.key}${g.name}", pkg).apply()
 
-    /** URL to open when the action is OPEN_URL. */
-    fun url(g: Gesture, scope: Scope = Scope.NORMAL): String? = sp.getString("url_${scope.key}${g.name}", null)
+    fun url(g: Gesture, scope: Scope = Scope.NORMAL): String? =
+        sp.getString("url_${scope.key}${g.name}", null)
+
     fun setUrl(g: Gesture, url: String?, scope: Scope = Scope.NORMAL) =
         sp.edit().putString("url_${scope.key}${g.name}", url).apply()
-
-    // ---- Per-app single-press overrides ----
 
     var appRules: List<String>
         get() = sp.getString("app_rules", "")!!.split(',').filter { it.isNotBlank() }
         set(v) = sp.edit().putString("app_rules", v.distinct().joinToString(",")).apply()
-
-    // ---- Press history (Advanced) ----
 
     val history: List<String>
         get() = sp.getString("history", "")!!.split('\n').filter { it.isNotBlank() }
